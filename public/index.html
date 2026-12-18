@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Linux-in-Wasm — 64-bit Native Linux Kernel</title>
+  <link rel="stylesheet" href="/vendor/xterm/css/xterm.css" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="status-dot"></span>
+      <strong>Linux-in-Wasm</strong>
+      <span class="badge">Linux 7.3.8 · aarch64 · unkernel</span>
+    </div>
+
+    <div class="controls">
+      <select id="distro-select" title="Select Linux image"></select>
+
+      <label class="ctrl">
+        <span>RAM</span>
+        <select id="mem-select">
+          <option value="256">256 MiB</option>
+          <option value="512">512 MiB</option>
+          <option value="1024" selected>1 GiB</option>
+          <option value="2048">2 GiB</option>
+          <option value="3072">3 GiB</option>
+        </select>
+      </label>
+
+      <label class="ctrl">
+        <span>CPUs</span>
+        <select id="cpu-select">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="4" selected>4</option>
+          <option value="8">8</option>
+        </select>
+      </label>
+
+      <label class="ctrl">
+        <span>Disk</span>
+        <select id="disk-select" title="Persistent writable overlay for packages & files">
+          <option value="opfs" selected>OPFS (fast)</option>
+          <option value="idb">IndexedDB</option>
+          <option value="none">Ephemeral</option>
+        </select>
+      </label>
+
+      <label class="ctrl" title="Max virtual size of the VM's persistent /data ext4 disk (sparse: only written 8 MiB blocks use space; only grows, never shrinks)">
+        <span>Size</span>
+        <select id="disk-size-select">
+          <option value="4">4 GiB</option>
+          <option value="8" selected>8 GiB</option>
+          <option value="16">16 GiB</option>
+          <option value="24">24 GiB</option>
+          <option value="32">32 GiB</option>
+        </select>
+      </label>
+
+      <label class="ctrl check" title="Enable virtio-gpu (WebGL2 virgl) + Vulkan (WebGPU) + VA-API">
+        <input type="checkbox" id="gpu-check" />
+        <span>GPU / Display</span>
+      </label>
+
+      <button id="resume-btn" class="btn ok-btn" hidden title="Resume saved VM session state from OPFS">Resume</button>
+      <button id="boot-btn" class="btn primary">Boot</button>
+      <button id="save-btn" class="btn subtle" disabled title="Save VM RAM &amp; session state to OPFS and suspend for fast resume">Save State</button>
+      <button id="stop-btn" class="btn danger" disabled>Power Off</button>
+    </div>
+  </header>
+
+  <nav class="subbar">
+    <div class="subbar-left">
+      <div class="seg" role="group" aria-label="View mode">
+        <button class="seg-btn active" data-view="terminal">Terminal</button>
+        <button class="seg-btn" data-view="split">Split</button>
+        <button class="seg-btn" data-view="desktop">Desktop</button>
+      </div>
+      <button id="files-btn" class="btn subtle" title="Upload, cache (10 GB+ in OPFS), browse, and download files mounted at /mnt/vault">Files</button>
+      <button id="repos-btn" class="btn subtle" disabled title="Manage Rocky Linux yum/dnf repos, custom RPM URLs, local /mnt/vault repos, and CA certs">Yum Repos</button>
+      <button id="gnome-btn" class="btn subtle" disabled title="Start GNOME desktop on :0 (Rocky 9 desktop image)">Launch GNOME</button>
+      <button id="vscode-btn" class="btn subtle" disabled title="Launch VS Code inside the display">Launch VS Code</button>
+      <button id="popout-desktop-btn" class="btn subtle" disabled title="Pop the GNOME desktop out to a 2nd browser window (drag to Monitor 2 &amp; fullscreen). unkernel exposes 1 virtio-gpu scanout.">2nd Screen</button>
+      <button id="popout-term-btn" class="btn subtle" disabled title="Open an independent Linux terminal shell in a 2nd window">2nd Terminal</button>
+      <button id="fullscreen-btn" class="btn subtle" disabled title="Toggle fullscreen on the active Desktop or Terminal pane">Fullscreen</button>
+      <button id="putty-btn" class="btn subtle" disabled title="Bind local PuTTY TCP port to this browser VM">Route PuTTY Here</button>
+      <button id="net-btn" class="btn subtle" title="Configure Wisp proxy or Tailscale/Headscale">Network / Tailscale</button>
+      <button id="launcher-btn" class="btn subtle" title="Show image launcher cards (when powered off)">Images</button>
+      <button id="reset-disk-btn" class="btn subtle" title="Wipe persistent overlay for the selected distro">Reset Disk</button>
+    </div>
+    <div class="subbar-right">
+      <span class="pill" id="ssh-pill" title="Connect PuTTY to this host and port after booting">PuTTY SSH: idle</span>
+      <span class="pill" id="ts-pill" hidden></span>
+      <span class="pill" id="gl-pill" hidden></span>
+      <span class="pill mono" id="stats-pill">Stopped</span>
+    </div>
+  </nav>
+
+  <main class="workspace view-terminal" id="workspace">
+    <section class="launcher" id="launcher">
+      <div class="launcher-inner">
+        <h1>Real 64-bit Linux in your browser tab</h1>
+        <p class="lead">
+          Powered by <strong>unkernel</strong>: the real Linux 7.3.8 kernel C code compiled directly to WebAssembly
+          with a real MMU, SMP multi-CPU workers, a runtime <code>aarch64 → Wasm</code> JIT, and GPU acceleration
+          (OpenGL/GLES via WebGL2, Vulkan via WebGPU). No Docker, no QEMU.
+        </p>
+
+        <div class="cards" id="distro-cards">
+          <div class="card muted">Loading available images…</div>
+        </div>
+
+        <div class="callout" id="support-callout" hidden></div>
+
+        <div class="howto">
+          <div>
+            <h3>Connecting with PuTTY</h3>
+            <p>
+              Boot either VM, wait ~1 s for <code>sshd</code>, then open <strong>PuTTY</strong> to
+              <code id="howto-ssh">127.0.0.1</code> port <code id="howto-port">2222</code> (SSH).
+              Login: <code>user</code> / password <code>linux</code> (run <code>passwd</code> to change).
+              For remote SSH without this local server, open <strong>Network / Tailscale</strong>.
+            </p>
+          </div>
+          <div>
+            <h3>Internet &amp; Package Updates</h3>
+            <p>
+              Browsers cannot open raw TCP sockets, so outbound traffic (<code>curl</code>, <code>wget</code>,
+              <code>apk</code>, <code>sudo yum update</code>) tunnels through the built-in local
+              <strong>Wisp</strong> proxy at <code>/wisp/</code> (or your own Tailscale exit node).
+            </p>
+          </div>
+          <div>
+            <h3>Large Files &amp; 10 GB+ Browser Cache</h3>
+            <p>
+              Open <strong>Files</strong> to drag-and-drop files or folders (10 GB+, streamed in 16 MiB chunks with flat RAM)
+              into the browser's <strong>OPFS cache</strong>. Cached files persist across reloads and auto-mount read/write at
+              <code>/mnt/vault</code> inside both VMs (you can also use SFTP/WinSCP on <code>127.0.0.1:2222</code>).
+            </p>
+          </div>
+          <div>
+            <h3>Fast Save State &amp; 2 Screens</h3>
+            <p>
+              Click <strong>Save State</strong> while running to freeze and store RAM + <code>/mnt/vault</code> mount state
+              into OPFS, then click <strong>Resume</strong> later to jump right back in. Use <strong>Fullscreen</strong> on
+              either pane, or <strong>2nd Screen</strong> / <strong>2nd Terminal</strong> to pop out a window onto Monitor 2.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pane terminal-pane" id="terminal-pane">
+      <div class="pane-actions">
+        <button class="pane-btn" id="term-popout-btn" title="Open an independent terminal shell in a 2nd window">2nd Window</button>
+        <button class="pane-btn" id="term-fs-btn" title="Toggle terminal fullscreen (Esc exits)">Fullscreen</button>
+      </div>
+      <div id="terminal"></div>
+    </section>
+
+    <section class="pane desktop-pane" id="desktop-pane">
+      <div class="desktop-wrap" id="desktop-wrap">
+        <div class="pane-actions">
+          <button class="pane-btn" id="desk-popout-btn" title="Move desktop to a 2nd browser window (drag to Monitor 2)">2nd Screen</button>
+          <button class="pane-btn" id="desk-fs-btn" title="Toggle desktop fullscreen (Esc exits)">Fullscreen</button>
+        </div>
+        <canvas id="display" width="1280" height="720" tabindex="0"></canvas>
+        <div class="desktop-empty" id="desktop-empty">
+          <p id="desktop-empty-title">No graphical output active yet.</p>
+          <p class="small" id="desktop-empty-desc">Enable <strong>GPU / Display</strong> before booting, then click <strong>Launch GNOME</strong> (or run <code>start-gnome</code> in the terminal).</p>
+          <button class="btn primary subtle" id="dock-back-btn" hidden>Dock Back Here</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="files-drawer hidden" id="files-drawer" aria-label="Browser OPFS File Vault">
+      <div class="files-header">
+        <div>
+          <strong>File Vault (OPFS Cache)</strong>
+          <div class="files-mount-row">
+            <code>/mnt/vault</code>
+            <span class="pill" id="vault-mount-pill">Not booted</span>
+            <button class="btn-icon" id="vault-copy-root" title="Copy /mnt/vault path">Copy</button>
+          </div>
+        </div>
+        <button class="btn subtle" id="files-close-btn" title="Close Files panel">Close</button>
+      </div>
+
+      <div class="quota-card" id="quota-card">
+        <div class="quota-top">
+          <span id="quota-summary">Checking browser storage…</span>
+          <span class="pill" id="quota-headroom" hidden></span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="quota-bar" style="width:0%"></div></div>
+        <div class="quota-bottom">
+          <span class="small" id="quota-vault-info">Vault: —</span>
+          <div class="quota-actions">
+            <span class="pill" id="persist-pill">Checking…</span>
+            <button class="btn-icon" id="persist-btn" title="Ask browser not to evict cached files under disk pressure">Persist</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="vault-notice" id="vault-notice" hidden></div>
+
+      <div class="dropzone" id="vault-dropzone">
+        <div class="dropzone-text">
+          <strong>Drop files or folders here</strong>
+          <span class="small">Streams in 16 MiB chunks directly to OPFS (10 GB+ safe, no 2× swap copy)</span>
+        </div>
+        <div class="dropzone-btns">
+          <button class="btn primary subtle" id="vault-add-files">Add Files</button>
+          <button class="btn subtle" id="vault-add-folder">Add Folder</button>
+        </div>
+        <input type="file" id="vault-file-input" multiple hidden />
+        <input type="file" id="vault-folder-input" webkitdirectory directory multiple hidden />
+      </div>
+
+      <div class="transfer-card" id="transfer-card" hidden>
+        <div class="transfer-top">
+          <span class="transfer-name" id="transfer-name">Uploading…</span>
+          <button class="btn danger subtle" id="transfer-cancel">Cancel</button>
+        </div>
+        <div class="progress-track"><div class="progress-fill accent" id="transfer-bar" style="width:0%"></div></div>
+        <div class="transfer-meta mono" id="transfer-meta">0 B / 0 B · 0 MB/s</div>
+      </div>
+
+      <div class="files-toolbar">
+        <div class="breadcrumbs mono" id="vault-breadcrumbs">/</div>
+        <div class="files-toolbar-btns">
+          <button class="btn-icon" id="vault-up-btn" title="Parent folder">Up</button>
+          <button class="btn-icon" id="vault-mkdir-btn" title="Create new folder">New Folder</button>
+          <button class="btn-icon" id="vault-refresh-btn" title="Refresh listing & quota">Refresh</button>
+          <button class="btn-icon danger-text" id="vault-clear-btn" title="Delete all cached files in the vault">Clear</button>
+        </div>
+      </div>
+
+      <div class="files-list" id="vault-list">
+        <div class="files-empty small">No cached files yet.</div>
+      </div>
+
+      <div class="files-footer small">
+        Shared across Alpine &amp; Rocky 9; survives reloads and OS <em>Reset Disk</em>.
+        You can also transfer via SFTP (WinSCP / FileZilla / PSFTP) to <code id="vault-sftp-addr">127.0.0.1:2222</code>.
+        Need POSIX symlinks? Copy to <code>/data</code> (ext4, size configurable above).
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="net-dialog">
+    <form method="dialog" class="dialog-body">
+      <h2>Network &amp; Tailscale Settings</h2>
+      <label class="field">
+        <span>Wisp proxy URL (blank = disable outbound proxy)</span>
+        <input type="text" id="wisp-input" placeholder="ws://127.0.0.1:8080/wisp/" />
+      </label>
+      <label class="field">
+        <span>PuTTY SSH bridge WebSocket URL (blank = disable)</span>
+        <input type="text" id="ssh-bridge-input" placeholder="ws://127.0.0.1:8080/ssh-bridge" />
+      </label>
+      <label class="field check-row">
+        <input type="checkbox" id="wisp-private-check" />
+        <span>Allow LAN / corporate private-IP repos (10.x, 172.16–31.x, 192.168.x)</span>
+      </label>
+      <label class="field check-row">
+        <input type="checkbox" id="wisp-loopback-check" />
+        <span>Allow loopback targets in local Wisp proxy (127.0.0.1)</span>
+      </label>
+      <hr />
+      <p class="small">
+        Optional: join a <strong>Tailscale</strong> (or self-hosted <strong>Headscale</strong>) tailnet.
+        Gives the browser VM a <code>100.x</code> IP so PuTTY can SSH directly from any device on your tailnet.
+      </p>
+      <label class="field check-row">
+        <input type="checkbox" id="ts-enable" />
+        <span>Enable Tailscale / Headscale on next boot</span>
+      </label>
+      <label class="field">
+        <span>Auth Key (leave blank for interactive login URL)</span>
+        <input type="password" id="ts-key" placeholder="tskey-auth-..." autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>Control URL (optional, for Headscale)</span>
+        <input type="text" id="ts-control" placeholder="https://controlplane.tailscale.com" />
+      </label>
+      <label class="field">
+        <span>Hostname</span>
+        <input type="text" id="ts-host" placeholder="linux-wasm" />
+      </label>
+      <label class="field">
+        <span>Exit Node (optional, for full internet over Tailscale)</span>
+        <input type="text" id="ts-exit" placeholder="my-exit-node" />
+      </label>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn subtle">Close</button>
+        <button id="net-save-btn" value="save" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="repos-dialog" class="repos-dialog">
+    <div class="dialog-body repos-body">
+      <div class="repos-header">
+        <div>
+          <h2>Yum / DNF Repositories &amp; RPMs</h2>
+          <p class="small">Changes save to <code>/etc/yum.repos.d/</code> and <code>/etc/dnf/dnf.conf</code> (persisted on your OPFS <code>/data</code> disk). Native architecture is <code>aarch64</code> / <code>noarch</code>.</p>
+        </div>
+        <button id="repos-close-btn" class="btn subtle" type="button">Close</button>
+      </div>
+
+      <div class="repos-tabs">
+        <button class="seg-btn active" data-rtab="list" type="button">Repositories</button>
+        <button class="seg-btn" data-rtab="add" type="button">Add Repo / Local RPMs</button>
+        <button class="seg-btn" data-rtab="edit" type="button">Edit Raw .repo</button>
+      </div>
+
+      <div class="repos-lan-bar">
+        <label class="ctrl check">
+          <input type="checkbox" id="repos-lan-check" />
+          <span>Allow LAN / corporate private IPs through local proxy (10.x, 172.16–31.x, 192.168.x)</span>
+        </label>
+      </div>
+
+      <!-- Tab 1: List -->
+      <div class="rtab-pane" id="rtab-list">
+        <div class="repos-actions-row">
+          <input type="text" id="repo-search" placeholder="Filter repos…" />
+          <label class="ctrl check">
+            <input type="checkbox" id="repo-show-debug" />
+            <span>Show debug/source</span>
+          </label>
+          <button id="repo-crb-btn" class="btn subtle" type="button">Enable CRB</button>
+          <button id="repo-epel-btn" class="btn subtle" type="button">Enable EPEL 9</button>
+          <button id="repo-makecache-btn" class="btn subtle" type="button">Refresh Cache</button>
+          <button id="repo-reload-btn" class="btn subtle" type="button">Reload</button>
+        </div>
+        <div class="repos-list" id="repos-list">
+          <div class="files-empty small">Loading repositories…</div>
+        </div>
+        <div class="repos-install-row">
+          <input type="text" id="repo-quick-pkg" placeholder="Quick install RPM(s), e.g. htop jq python3-pip or /mnt/vault/pkg.rpm" />
+          <button id="repo-quick-install-btn" class="btn primary subtle" type="button">yum install -y</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: Add -->
+      <div class="rtab-pane hidden" id="rtab-add">
+        <div class="repo-section">
+          <h3>Import a <code>.repo</code> file from URL</h3>
+          <div class="repo-inline">
+            <input type="text" id="repo-import-url" placeholder="https://download.docker.com/linux/centos/docker-ce.repo" />
+            <button id="repo-import-btn" class="btn primary subtle" type="button">Import .repo</button>
+          </div>
+        </div>
+
+        <div class="repo-section">
+          <h3>Add a custom RPM repository</h3>
+          <div class="repo-grid">
+            <label class="field">
+              <span>Repo ID (letters, digits, <code>-_.</code>)</span>
+              <input type="text" id="repo-add-id" placeholder="corp-rpms" />
+            </label>
+            <label class="field">
+              <span>Display Name</span>
+              <input type="text" id="repo-add-name" placeholder="Corporate RPM Repo" />
+            </label>
+            <label class="field">
+              <span>URL Type</span>
+              <select id="repo-add-urltype">
+                <option value="baseurl">baseurl</option>
+                <option value="mirrorlist">mirrorlist</option>
+                <option value="metalink">metalink</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>GPG Key URL (optional)</span>
+              <input type="text" id="repo-add-gpgkey" placeholder="https://repo.example.com/RPM-GPG-KEY" />
+            </label>
+          </div>
+          <label class="field">
+            <span>Repository URL (supports <code>$releasever</code>, <code>$basearch</code>, <code>http://</code>, <code>https://</code>, <code>file:///mnt/vault/...</code>)</span>
+            <input type="text" id="repo-add-url" placeholder="https://repo.example.com/rocky/$releasever/$basearch/" />
+          </label>
+          <div class="repo-checks">
+            <label class="ctrl check"><input type="checkbox" id="repo-add-enabled" checked /><span>Enabled</span></label>
+            <label class="ctrl check"><input type="checkbox" id="repo-add-gpgcheck" checked /><span>gpgcheck=1</span></label>
+            <label class="ctrl check"><input type="checkbox" id="repo-add-nossl" /><span>sslverify=0 (self-signed TLS)</span></label>
+          </div>
+          <div class="repo-inline">
+            <button id="repo-add-btn" class="btn primary subtle" type="button">Save Repo</button>
+          </div>
+        </div>
+
+        <div class="repo-section">
+          <h3>Create local repo from a folder of RPMs in <code>/mnt/vault</code></h3>
+          <div class="repo-inline">
+            <input type="text" id="repo-local-dir" placeholder="myrpms  (uses /mnt/vault/myrpms)" />
+            <button id="repo-local-btn" class="btn subtle" type="button">createrepo_c &amp; Add</button>
+          </div>
+        </div>
+
+        <div class="repo-section">
+          <h3>Trust a corporate CA certificate (from <code>/mnt/vault</code>)</h3>
+          <div class="repo-inline">
+            <input type="text" id="repo-ca-path" placeholder="corp-ca.crt  (copies from /mnt/vault/corp-ca.crt)" />
+            <button id="repo-ca-btn" class="btn subtle" type="button">Trust CA &amp; Refresh</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Raw Editor -->
+      <div class="rtab-pane hidden" id="rtab-edit">
+        <div class="repo-inline">
+          <select id="repo-file-select"></select>
+          <button id="repo-file-new-btn" class="btn subtle" type="button">New .repo</button>
+          <button id="repo-file-save-btn" class="btn primary subtle" type="button">Save</button>
+          <button id="repo-file-del-btn" class="btn danger subtle" type="button">Delete</button>
+        </div>
+        <textarea id="repo-file-editor" class="repo-editor mono" spellcheck="false" placeholder="[myrepo]&#10;name=My Repo&#10;baseurl=https://...&#10;enabled=1&#10;gpgcheck=1"></textarea>
+      </div>
+
+      <pre class="repo-log mono" id="repo-log">Ready.</pre>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>

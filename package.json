@@ -1,0 +1,22 @@
+{
+  "name": "linux-wasm",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node server.mjs",
+    "build:alpine": "node scripts/build-alpine-java.mjs",
+    "build:rocky": "node scripts/build-rocky9-desktop.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@mercuryworkshop/wisp-js": "^0.5.4",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "unkernel": "^0.3.0-261211-8c60aa6",
+    "ws": "^8.23.3"
+  }
+}

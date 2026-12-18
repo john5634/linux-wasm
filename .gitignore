@@ -1,0 +1,6 @@
+node_modules/
+build/
+distros/*.erofs
+distros/*.ext4
+distros/*.tmp
+*.snap

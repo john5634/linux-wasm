@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Linux-in-Wasm — 2nd Screen</title>
+  <link rel="stylesheet" href="/vendor/xterm/css/xterm.css" />
+  <style>
+    :root {
+      --bg: #05070a;
+      --panel: #10151e;
+      --panel-2: #19202c;
+      --border: #263042;
+      --text: #e6edf7;
+      --muted: #8b99b0;
+      --accent: #3b82f6;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 5px 10px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .bar-left, .bar-right { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .status { color: var(--muted); font-size: 11px; }
+    .btn {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 3px 9px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .btn:hover { background: #222c3d; border-color: #425372; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .stage.mode-terminal {
+      display: block;
+      background: #05070a;
+      padding: 4px;
+    }
+    .stage:fullscreen, .stage.pseudo-fs {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      width: 100vw;
+      height: 100vh;
+    }
+    #display {
+      max-width: 100%;
+      max-height: 100%;
+      background: #000;
+      outline: none;
+      display: none;
+    }
+    .stage.mode-desktop #display { display: block; }
+    #terminal {
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+    .stage.mode-terminal #terminal { display: block; }
+    .msg {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: var(--muted);
+      padding: 20px;
+      pointer-events: none;
+    }
+    .msg.hidden { display: none; }
+    .fs-overlay {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      z-index: 30;
+      display: none;
+      gap: 6px;
+      opacity: 0.25;
+      transition: opacity 0.15s;
+    }
+    .stage:fullscreen .fs-overlay, .stage.pseudo-fs .fs-overlay { display: flex; }
+    .fs-overlay:hover, .fs-overlay:focus-within { opacity: 1; }
+    .fs-overlay .btn {
+      background: rgba(16, 21, 30, 0.85);
+      backdrop-filter: blur(6px);
+    }
+  </style>
+</head>
+<body>
+  <header class="bar">
+    <div class="bar-left">
+      <span class="dot" id="dot"></span>
+      <strong id="title">Linux-in-Wasm — 2nd Screen</strong>
+      <span class="status" id="status">Connecting to main tab…</span>
+    </div>
+    <div class="bar-right">
+      <span class="status">Drag to Monitor 2, then click Fullscreen</span>
+      <button class="btn primary" id="fs-btn">Fullscreen</button>
+      <button class="btn" id="dock-btn">Dock Back</button>
+    </div>
+  </header>
+  <main class="stage" id="stage">
+    <div class="fs-overlay">
+      <button class="btn" id="fs-exit-btn">Exit Fullscreen</button>
+      <button class="btn" id="fs-dock-btn">Dock Back</button>
+    </div>
+    <canvas id="display" width="1280" height="720" tabindex="0"></canvas>
+    <div id="terminal"></div>
+    <div class="msg" id="msg">Connecting to main Linux-in-Wasm window…</div>
+  </main>
+  <script type="module" src="/screen.mjs"></script>
+</body>
+</html>
