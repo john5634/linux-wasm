@@ -5,7 +5,10 @@
   "main": "index.js",
   "scripts": {
     "start": "node server.mjs",
+    "start:before": "node -e \"process.env.ENGINE_MODE='before'; process.env.PORT=process.env.PORT||'8081'; process.env.SSH_PORT=process.env.SSH_PORT||'2223'; import('./server.mjs');\"",
+    "demo:java17": "node scripts/create-java17-demo.mjs",
     "build:alpine": "node scripts/build-alpine-java.mjs",
+    "build:alpine17": "node scripts/build-alpine-java17.mjs",
     "build:rocky": "node scripts/build-rocky9-desktop.mjs"
   },
   "keywords": [],

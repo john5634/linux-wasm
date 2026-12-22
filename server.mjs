@@ -23,6 +23,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 const PORT = Number(process.env.PORT || 8080);
 const SSH_HOST = process.env.SSH_HOST || "127.0.0.1";
 const SSH_PORT = Number(process.env.SSH_PORT || 2222);
+const ENGINE_MODE = (process.env.ENGINE_MODE || "fast").toLowerCase();
 
 wispLog.set_level(wispLog.WARN);
 wisp.options.allow_private_ips = process.env.ALLOW_PRIVATE_IPS === "1";
@@ -50,6 +51,19 @@ const MIME = {
 };
 
 const DISTRO_CATALOG = {
+  "alpine-java17.erofs": {
+    id: "alpinejava17",
+    name: "Alpine 3.24 + OpenJDK 17 + Maven (4,001-Line Demo + 27 JUnit 5 Tests)",
+    tag: "JDK 17 · Full Build + Test Demo",
+    desc: "64-bit aarch64 Alpine Linux with OpenJDK 17, Apache Maven 3.9.9, pre-seeded ~/.m2 cache (incl. JUnit 5 + Surefire 3.2.5), and a 4,001-line Java 17 Regex Log Analyzer + 27 JUnit 5 tests ready at ~/java17-demo.",
+    defaultMemMiB: 1024,
+    defaultCpus: 4,
+    defaultGui: false,
+    dataDiskGiB: 4,
+    sshUser: "user",
+    sshPass: "linux",
+    pkgManager: "apk",
+  },
   "alpine-java.erofs": {
     id: "alpinejava",
     name: "Alpine 3.24 + Java 21 + SSH",
@@ -365,7 +379,7 @@ async function handleApiDistros(res) {
       mtime: st.mtime.toISOString(),
     });
   }
-  const order = ["alpine-java.erofs", "rocky9-desktop.erofs", "rocky9-cli.erofs"];
+  const order = ["alpine-java17.erofs", "alpine-java.erofs", "rocky9-desktop.erofs", "rocky9-cli.erofs"];
   items.sort((a, b) => {
     const ia = order.indexOf(a.file);
     const ib = order.indexOf(b.file);
@@ -377,6 +391,7 @@ async function handleApiDistros(res) {
   res.end(
     JSON.stringify({
       distros: items,
+      engineMode: ENGINE_MODE,
       sshBridge: {
         host: SSH_HOST,
         port: SSH_PORT,
@@ -509,6 +524,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (p.startsWith("/vendor/xterm-fit/")) {
     const fp = safeJoin(XTERM_FIT_DIR, p.slice("/vendor/xterm-fit".length));
+    if (!fp) return res.writeHead(403).end();
+    return serveFile(req, res, fp, { immutable: true });
+  }
+  if (p.startsWith("/wasm-javac/")) {
+    const fp = safeJoin(PUBLIC_DIR, p);
     if (!fp) return res.writeHead(403).end();
     return serveFile(req, res, fp, { immutable: true });
   }

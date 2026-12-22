@@ -7,12 +7,29 @@ Built on [**pithings/unkernel**](https://github.com/pithings/unkernel) (`GPL-2.0
 - Unmodified 64-bit **`aarch64`** (ARM64) user-space binaries run on `kwemu` (Zig CPU linked into the kernel) with a runtime `aarch64 → Wasm` JIT and multi-CPU **SMP** in Web Workers.
 - GPU acceleration maps guest `virtio-gpu` + Mesa `virgl` to **WebGL2** (`virgl.wasm`), Vulkan to **WebGPU** (`kwvk-naga.wasm`), and VA-API video decode to **WebCodecs**.
 
-## Two Versions
+## Versions
 
 | Version | Image | Stack | Purpose |
 |---|---|---|---|
-| **V1 · Minimal & Fast** | `distros/alpine-java.erofs` | Alpine Linux 3.24 (`aarch64`), OpenJDK 21 (`java`/`javac`), OpenSSH server, `curl`, `wget`, `bash`, `nano` | Ultra-fast boot, trimmed down, CLI + Java + networking + PuTTY SSH |
+| **V1 · Minimal & Fast (JDK 17 + Maven Demo)** | `distros/alpine-java17.erofs` | Alpine Linux 3.24 (`aarch64`), OpenJDK 17, Apache Maven 3.9.9, OpenSSH, pre-seeded `~/.m2` + 4,001-line Java 17 & 27 JUnit 5 test demo (`~/java17-demo`) | Fast-boot Java 17 + Maven + JUnit 5 benchmark & development |
+| **V1 · Minimal & Fast (JDK 21)** | `distros/alpine-java.erofs` | Alpine Linux 3.24 (`aarch64`), OpenJDK 21 (`java`/`javac`), OpenSSH server, `curl`, `wget`, `bash`, `nano` | Ultra-fast boot, trimmed down, CLI + Java + networking + PuTTY SSH |
 | **V2 · Full Enterprise** | `distros/rocky9-desktop.erofs` | Rocky Linux 9 (`aarch64`, RHEL-compatible), `yum`/`dnf` + RPM, OpenJDK 21, OpenSSH, Xorg KMS + Mesa `virgl` + GNOME 40, official VS Code (`aarch64`) | Full corporate RPM distro with `yum update`, GNOME desktop, Java 21, and VS Code |
+
+## Host-Speed Pure-Browser Java & Maven Engine
+
+Runs 100% inside the browser (no CheerpJ, no TeaVM, no host offload) on top of the real Linux 7.3.8 guest filesystem:
+- **Native AOT WasmGC `javac`** (`public/wasm-javac/javac-wasm.js.wasm` in `public/javac-worker.mjs`) — real OpenJDK `javac` compiled to WasmGC with 9,121 body-stripped JDK module stubs, supporting `--release 8` through `25`.
+- **Native V8 Maven Lifecycle Engine** (`public/mvn-engine.mjs`) — `clean`, `resources`, `compile`, `testResources`, `testCompile`, `surefire:3.2.5:test` (with JUnit XML reports in `target/surefire-reports/`), `jar`, and `install` over batched virtio-vsock TAR streams (`public/tar-zip.mjs`).
+- **2-Tier Bytecode→Wasm / V8 JIT** (`public/jvm-wasm-jit.mjs`) — executes compiled Java bytecode and JUnit 5/4 tests directly in-browser with a strict static verifier gate that transparently falls back to real Linux OpenJDK for sockets, threads, native JNI, or heavy reflection frameworks (pass `--jvm` / `--full-mvn` anytime to force guest OpenJDK/Maven).
+- **Side-by-side BEFORE vs AFTER comparison (separate ports so each origin has its own OPFS disk):**
+  ```powershell
+  # AFTER (fast WasmGC javac + V8 Maven + Wasm/V8 JIT on :8080):
+  npm start
+
+  # BEFORE (original stock guest OpenJDK + Apache Maven on :8081):
+  npm run start:before
+  ```
+- `offline-kit.zip` — for offline use.
 
 ## Quick Start
 
@@ -90,12 +107,15 @@ Useful flags: `-Port 8787`, `-SshPort 2222`, `-AllowPrivateIps` (RFC 1918 corpor
 
 ## Rebuilding Images (No Docker/QEMU Required)
 
-Both build scripts run inside `unkernel` itself on Node 24:
+All image build scripts run inside `unkernel` itself on Node 24:
 
 ```powershell
+npm run build:alpine17  # rebuilds distros/alpine-java17.erofs
 npm run build:alpine    # rebuilds distros/alpine-java.erofs
 npm run build:rocky     # rebuilds distros/rocky9-desktop.erofs
 ```
+
+To rebuild `public/wasm-javac/javac-wasm.js.wasm` from source (requires local GraalVM 25+ `svm-wasm`, Binaryen `wasm-as`, and GCC), see `scripts/wasm-javac-builder/build-wasm-javac.mjs`.
 
 Optional flags for `build-rocky9-desktop.mjs`: `--probe`, `--pack-only`, `--from-erofs`, `--add-yum-tools`, `--cli-only`, `--fresh`.
 
@@ -103,6 +123,7 @@ Optional flags for `build-rocky9-desktop.mjs`: `--probe`, `--pack-only`, `--from
 
 - `HOST` (default `127.0.0.1`), `PORT` (default `8080`)
 - `SSH_HOST` (default `127.0.0.1`), `SSH_PORT` (default `2222`)
+- `ENGINE_MODE` (`fast` [default] or `before` for stock guest JVM/Maven)
 - `ALLOW_PRIVATE_IPS=1` (allow the Wisp proxy to reach RFC 1918 LAN addresses; off by default)
 - `ALLOW_LOOPBACK_IPS=1` (allow the Wisp proxy to reach `127.0.0.1`; off by default)
 
