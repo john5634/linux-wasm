@@ -53,9 +53,9 @@ const MIME = {
 const DISTRO_CATALOG = {
   "alpine-java17.erofs": {
     id: "alpinejava17",
-    name: "Alpine 3.24 + OpenJDK 17 + Maven (4,001-Line Demo + 27 JUnit 5 Tests)",
-    tag: "JDK 17 · Full Build + Test Demo",
-    desc: "64-bit aarch64 Alpine Linux with OpenJDK 17, Apache Maven 3.9.9, pre-seeded ~/.m2 cache (incl. JUnit 5 + Surefire 3.2.5), and a 4,001-line Java 17 Regex Log Analyzer + 27 JUnit 5 tests ready at ~/java17-demo.",
+    name: "Alpine 3.24 + OpenJDK 17 + Maven + Python 3 (Java & Python Demos)",
+    tag: "JDK 17 · Python 3 · Full Demos",
+    desc: "64-bit aarch64 Alpine Linux with OpenJDK 17, Apache Maven 3.9.9, Python 3, pre-seeded ~/.m2 cache, 4,001-line Java 17 + 27 JUnit 5 demo (~/java17-demo), and 2,150-line complex regex Python 3 demo (~/python-demo).",
     defaultMemMiB: 1024,
     defaultCpus: 4,
     defaultGui: false,
@@ -527,7 +527,7 @@ const server = http.createServer(async (req, res) => {
     if (!fp) return res.writeHead(403).end();
     return serveFile(req, res, fp, { immutable: true });
   }
-  if (p.startsWith("/wasm-javac/")) {
+  if (p.startsWith("/wasm-javac/") || p.startsWith("/wasm-python/")) {
     const fp = safeJoin(PUBLIC_DIR, p);
     if (!fp) return res.writeHead(403).end();
     return serveFile(req, res, fp, { immutable: true });

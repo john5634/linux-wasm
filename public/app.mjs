@@ -3,6 +3,7 @@ import { Terminal } from "/vendor/xterm/lib/xterm.mjs";
 import { OpfsVault, collectDroppedItems } from "/opfs-vault.mjs";
 import { createYumRepoManager } from "/yum-repos.mjs";
 import { createJavacCommand, createMvnCommand, createJavaCommand, JarCache } from "/mvn-engine.mjs";
+import { createPythonCommand } from "/python-engine.mjs";
 import {
   checkSupport,
   createAudioOut,
@@ -121,15 +122,15 @@ function applyEngineBadge() {
   if (!enginePill) return;
   enginePill.hidden = false;
   if (engineMode === "before") {
-    document.title = "BEFORE · Guest OpenJDK 17 Maven — Linux-in-Wasm";
+    document.title = "BEFORE · Guest OpenJDK 17 + Python 3 — Linux-in-Wasm";
     enginePill.className = "pill warn";
-    enginePill.textContent = "BEFORE · Guest OpenJDK 17 (Stock Maven)";
-    enginePill.title = "Original unkernel Linux guest JVM/Maven (no WasmGC acceleration)";
+    enginePill.textContent = "BEFORE · Guest OpenJDK 17 & Python 3 (Stock)";
+    enginePill.title = "Original unkernel Linux guest JVM/Maven/Python (no Wasm acceleration)";
   } else {
-    document.title = "AFTER · WasmGC Native Java 17 — Linux-in-Wasm";
+    document.title = "AFTER · Wasm Native Java 17 + Python 3 — Linux-in-Wasm";
     enginePill.className = "pill ok";
-    enginePill.textContent = "AFTER · WasmGC javac + V8 Maven + Wasm JIT";
-    enginePill.title = "Native WasmGC javac + V8 Maven Engine + Bytecode->Wasm Java JIT + kwwasi";
+    enginePill.textContent = "AFTER · WasmGC Java + V8 Maven + Wasm CPython 3.14";
+    enginePill.title = "Native WasmGC javac + V8 Maven + Bytecode->Wasm Java JIT + Native Wasm CPython 3.14 + kwwasi";
   }
 }
 
@@ -203,14 +204,81 @@ class JavacWorkerClient {
 const javacWorker = new JavacWorkerClient();
 const sharedJarCache = new JarCache();
 
+// --- Native WebAssembly CPython 3.14.2 Worker Client (stays warm across runs) ---
+class PythonWorkerClient {
+  constructor() {
+    this.worker = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.initPromise = null;
+    this.readyMs = null;
+  }
+
+  _ensureWorker() {
+    if (this.worker) return;
+    this.worker = new Worker("/python-worker.mjs", { type: "module" });
+    this.worker.onmessage = (ev) => {
+      const msg = ev.data || {};
+      const p = this.pending.get(msg.id);
+      if (!p) return;
+      this.pending.delete(msg.id);
+      if (msg.error && !("ok" in msg)) p.reject(new Error(msg.error));
+      else p.resolve(msg);
+    };
+    this.worker.onerror = (err) => {
+      const msg = err?.message || String(err);
+      for (const p of this.pending.values()) p.reject(new Error(`python-worker error: ${msg}`));
+      this.pending.clear();
+      this.worker = null;
+      this.initPromise = null;
+    };
+  }
+
+  _call(payload) {
+    this._ensureWorker();
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.worker.postMessage({ id, ...payload });
+    });
+  }
+
+  warmup() {
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = this._call({ cmd: "init", indexURL: "/wasm-python/" })
+      .then((r) => {
+        if (!r.ok) throw new Error(r.error || "PythonWasm init failed");
+        this.readyMs = r.initMs;
+        return r;
+      })
+      .catch((err) => {
+        this.initPromise = null;
+        throw err;
+      });
+    return this.initPromise;
+  }
+
+  async version() {
+    await this.warmup();
+    return this._call({ cmd: "version" });
+  }
+
+  async run(req) {
+    await this.warmup();
+    return this._call({ cmd: "run", ...req });
+  }
+}
+
+const pythonWorker = new PythonWorkerClient();
+
 async function attachFastEngines(targetVm) {
   if (!targetVm) return;
   if (engineMode === "before") {
     term.writeln(
-      "\x1b[1;33m[BEFORE · Original Guest JVM]\x1b[0m Running stock Linux OpenJDK + Apache Maven inside unkernel (no WasmGC acceleration).",
+      "\x1b[1;33m[BEFORE · Original Guest JVM & Python]\x1b[0m Running stock Linux OpenJDK, Maven & Python inside unkernel (no Wasm acceleration).",
     );
     term.writeln(
-      "\x1b[33m[demo]\x1b[0m Try: \x1b[1mcd ~/java17-demo && time mvn -o clean install\x1b[0m  (or \x1b[1mmvn clean install\x1b[0m)",
+      "\x1b[33m[demo]\x1b[0m Java: \x1b[1m~/java17-demo -> mvn clean install\x1b[0m | Python: \x1b[1mcd ~/python-demo && python3 -m py_analyzer.cli 2500\x1b[0m",
     );
     return;
   }
@@ -226,22 +294,30 @@ async function attachFastEngines(targetVm) {
     const javacCmd = createJavacCommand({ getVm: () => vm, compiler: javacWorker, jarCache: sharedJarCache });
     const mvnCmd = createMvnCommand({ getVm: () => vm, compiler: javacWorker, jarCache: sharedJarCache, fetchFn: fetch.bind(window) });
     const javaCmd = createJavaCommand({ getVm: () => vm });
+    const pyCmd = createPythonCommand({ getVm: () => vm, runner: pythonWorker });
     await Promise.all([
       targetVm.addCommand("javac", javacCmd),
       targetVm.addCommand("mvn", mvnCmd),
       targetVm.addCommand("java", javaCmd),
+      targetVm.addCommand("python3", pyCmd),
+      targetVm.addCommand("python", pyCmd),
     ]);
     term.writeln(
-      "\x1b[1;32m[AFTER · WasmGC Native]\x1b[0m Native WasmGC \x1b[1mjavac\x1b[0m + V8 \x1b[1mmvn\x1b[0m + Bytecode->Wasm \x1b[1mjava\x1b[0m JIT + \x1b[1mkwwasi\x1b[0m active (pass --jvm / --full-mvn for guest JVM).",
+      "\x1b[1;32m[AFTER · Native Wasm Engines]\x1b[0m WasmGC \x1b[1mjavac\x1b[0m + V8 \x1b[1mmvn\x1b[0m + Wasm \x1b[1mjava\x1b[0m JIT + Wasm \x1b[1mCPython 3.14\x1b[0m active (--jvm / --full-mvn / --linux for guest).",
     );
     term.writeln(
-      "\x1b[32m[demo]\x1b[0m Try: \x1b[1mcd ~/java17-demo && time mvn -o clean install\x1b[0m  (or \x1b[1mmvn clean install\x1b[0m)",
+      "\x1b[32m[demo]\x1b[0m Java: \x1b[1mmvn clean install\x1b[0m | Python: \x1b[1mcd ~/python-demo && python3 -m py_analyzer.cli 2500\x1b[0m",
     );
-    // Warm up the 30 MiB WasmGC javac in background Web Worker so first compile runs in ~200 ms!
+    // Warm up WasmGC javac & Wasm CPython 3.14 in background Web Workers so first runs are instant!
     javacWorker.warmup().then((info) => {
       console.log(`[fast-java] WasmGC javac worker warmed up in ${info.initMs} ms`);
     }).catch((err) => {
       console.warn("[fast-java] WasmGC javac background warmup warning:", err);
+    });
+    pythonWorker.warmup().then((info) => {
+      console.log(`[fast-python] Wasm CPython ${info.version} worker warmed up in ${info.initMs} ms`);
+    }).catch((err) => {
+      console.warn("[fast-python] Wasm CPython background warmup warning:", err);
     });
   } catch (e) {
     console.warn("[linux-wasm] attachFastEngines failed:", e);

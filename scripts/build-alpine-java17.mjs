@@ -15,6 +15,7 @@ const OUT_EROFS = path.join(DISTROS_DIR, "alpine-java17.erofs");
 const WORK_BYTES = 2n * 1024n * 1024n * 1024n;
 
 const DEMO_SRC = process.env.DEMO_SRC || path.join(ROOT, "demo", "java17-demo");
+const PY_DEMO_SRC = process.env.PY_DEMO_SRC || path.join(ROOT, "demo", "python-demo");
 const M2_SRC = process.env.M2_SRC || path.join(ROOT, "demo", "m2repo-java17");
 const MVN_SRC = process.env.MVN_SRC || path.join(ROOT, "tools", "apache-maven-3.9.9");
 
@@ -76,6 +77,7 @@ const vm = await createKernel({
   mounts: {
     "/mnt/out": nodeFs(DISTROS_DIR),
     "/mnt/demo": { fs: nodeFs(DEMO_SRC), readOnly: true },
+    "/mnt/pydemo": { fs: nodeFs(PY_DEMO_SRC), readOnly: true },
     "/mnt/m2": { fs: nodeFs(M2_SRC), readOnly: true },
     "/mnt/mvn": { fs: nodeFs(MVN_SRC), readOnly: true },
   },
@@ -109,11 +111,12 @@ fi
 cp /etc/resolv.conf "$R/etc/resolv.conf"
 
 apk --root "$R" update -q
-echo "Installing OpenJDK 17 (JDK + headless JRE), OpenSSH, curl, wget, ca-certificates, bash, nano..."
+echo "Installing OpenJDK 17, Python 3, OpenSSH, curl, wget, ca-certificates, bash, nano..."
 rm -f "$R/usr/local/bin/curl"
 apk --root "$R" add --no-cache \
   openjdk17-jre-headless \
   openjdk17-jdk \
+  python3 \
   openssh-server \
   openssh-client-default \
   openssh-keygen \
@@ -123,6 +126,7 @@ apk --root "$R" add --no-cache \
   bash \
   nano \
   tzdata
+ln -sf /usr/bin/python3 "$R/usr/bin/python"
 
 echo "Installing Apache Maven 3.9.9 into /opt/maven..."
 mkdir -p "$R/opt/maven"
@@ -131,9 +135,10 @@ chmod +x "$R/opt/maven/bin/mvn" "$R/opt/maven/bin/mvnDebug"
 ln -sf /opt/maven/bin/mvn "$R/usr/local/bin/mvn"
 ln -sf /opt/maven/bin/mvn "$R/usr/bin/mvn"
 
-echo "Staging 4,001-line Java 17 Maven project (27 files, 27 JUnit 5 tests) into /opt/java17-demo and offline repo into /opt/m2repo..."
-mkdir -p "$R/opt/java17-demo" "$R/opt/m2repo"
+echo "Staging 4,001-line Java 17 Maven project (27 files, 27 JUnit 5 tests), 2,150-line Python 3 regex demo, and offline repo..."
+mkdir -p "$R/opt/java17-demo" "$R/opt/python-demo" "$R/opt/m2repo"
 cp -a /mnt/demo/. "$R/opt/java17-demo/"
+cp -a /mnt/pydemo/. "$R/opt/python-demo/"
 cp -a /mnt/m2/. "$R/opt/m2repo/"
 rm -rf "$R/opt/java17-demo/target"
 
@@ -155,10 +160,11 @@ chmod 755 "$R/opt/java17-demo/run.sh"
 # Seed /home/user directly as well (for RAM / no-disk boots)
 mkdir -p "$R/home/user/.m2"
 cp -a "$R/opt/java17-demo" "$R/home/user/java17-demo"
+cp -a "$R/opt/python-demo" "$R/home/user/python-demo"
 cp -a "$R/opt/m2repo" "$R/home/user/.m2/repository"
-chown -R 1000:1000 "$R/home/user/java17-demo" "$R/home/user/.m2"
+chown -R 1000:1000 "$R/home/user/java17-demo" "$R/home/user/python-demo" "$R/home/user/.m2"
 
-echo "Configuring Java 17 + Maven environment & auto-sync into ~/java17-demo..."
+echo "Configuring Java 17 + Maven + Python 3 environment & auto-sync..."
 cat > "$R/etc/profile.d/kw-java.sh" <<'EOF'
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
 export M2_HOME=/opt/maven
@@ -166,11 +172,15 @@ case ":$PATH:" in
   *":$JAVA_HOME/bin:"*) ;;
   *) export PATH="$JAVA_HOME/bin:$M2_HOME/bin:$PATH" ;;
 esac
-# Ensure ~/java17-demo (with JUnit 5 src/test) and ~/.m2/repository (with JUnit 5 + Surefire) exist even on an existing persistent /data disk
+# Ensure ~/java17-demo, ~/python-demo, and ~/.m2/repository exist even on an existing persistent /data disk
 if [ -n "\${HOME:-}" ] && [ -w "\$HOME" ]; then
   if [ ! -d "\$HOME/java17-demo/src/test" ] && [ -d /opt/java17-demo ]; then
     rm -rf "\$HOME/java17-demo" 2>/dev/null || true
     cp -a /opt/java17-demo "\$HOME/java17-demo" 2>/dev/null || true
+  fi
+  if [ ! -d "\$HOME/python-demo/py_analyzer" ] && [ -d /opt/python-demo ]; then
+    rm -rf "\$HOME/python-demo" 2>/dev/null || true
+    cp -a /opt/python-demo "\$HOME/python-demo" 2>/dev/null || true
   fi
   if [ ! -d "\$HOME/.m2/repository/org/junit" ] && [ -d /opt/m2repo ]; then
     mkdir -p "\$HOME/.m2/repository"
@@ -227,15 +237,16 @@ fi
 mkdir -p "$R/dev" "$R/proc" "$R/sys" "$R/run" "$R/tmp" "$R/data" "$R/mnt" "$R/usr/lib"
 printf 'alpine-java17\n' > "$R/etc/hostname"
 printf 'alpinejava17\n' > "$R/usr/lib/kw-distro"
-printf 'alpinejava17-3.24.4-jdk17-mvn399-v2\n' > "$R/usr/lib/kw-image"
+printf 'alpinejava17-3.24.4-jdk17-mvn399-py3-v3\n' > "$R/usr/lib/kw-image"
 
 cat > "$R/etc/motd" <<'EOF'
 ========================================================================
-  Alpine Linux 3.24 (aarch64) · OpenJDK 17 + Apache Maven 3.9.9
-  Demo project ready at ~/java17-demo (27 files, 4,001 lines, Java 17)
-    8 packages · 81 Regexes · Commons Lang3/IO · Gson · 27 JUnit 5 Tests
-  Run:  mvn clean install   (runs compile + testCompile + 27 Surefire tests + jar + install)
-        ./run.sh            (runs the compiled Java 17 regex analyzer)
+  Alpine Linux 3.24 (aarch64) · OpenJDK 17 + Maven 3.9.9 + Python 3
+  Java 17 demo:  ~/java17-demo  (27 files, 4,001 lines, 27 JUnit 5 tests)
+                 Run: mvn clean install && ./run.sh 600
+  Python 3 demo: ~/python-demo  (20 files, 2,150 lines, 70+ complex regexes)
+                 Run: cd ~/python-demo && python3 -m unittest discover -s tests
+                      python3 -m py_analyzer.cli 2500
 ========================================================================
 EOF
 
